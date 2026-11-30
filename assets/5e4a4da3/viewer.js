@@ -190,6 +190,7 @@
     '  border-bottom:1px solid var(--jf-border);background:var(--jf-bg-alt);flex:0 0 auto;}',
     '.jf-sep{width:1px;height:20px;background:var(--jf-border-strong);margin:0 6px;flex:0 0 auto;}',
     '.jf-spacer{flex:1 1 auto;min-width:8px;}',
+    '.jf-tb-sep{width:1px;height:20px;background:var(--jf-border);margin:0 6px;flex:0 0 auto;}',
 
     '.jf-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;',
     '  height:30px;min-width:30px;padding:0 8px;border:1px solid transparent;border-radius:7px;',
@@ -623,9 +624,8 @@
          若想把入口放回工具条，重新接上即可；宿主网页上的浮层不接这个钩子，
          那边始终只有双击就地改。 */
 
-      /* 按钮顺序对齐编辑模式工具条：搜索 / 折叠全部 / 行号 / 折行，
-         末尾再「额外」追加展开层级下拉。查看模式已统一为单一天然树视图，
-         不再有树⇄文本切换（1.1.14 移除）。 */
+      /* 树自身控件只剩：搜索 / 行号（折叠全部、折行、层级下拉均已按要求移除，
+         查看模式统一为单一天然树视图，无树⇄文本切换）。 */
       tb.search = tbtn('搜索', null,
         '在树内查找（回车下一个 / Shift+回车上一个 / Esc 关闭）',
         function () {
@@ -636,12 +636,12 @@
         }, 'btn-solid');
       toolbar.appendChild(tb.search);
 
-      /* 搜索框点「搜索」才展开：四个按钮保持常驻，不被输入框挤掉。
+      /* 搜索框默认展开（用户要求）：输入框常驻，按钮作显隐开关（Esc 收起）。
          虚拟树内对「已展开行」做路径+键+值匹配（折叠分支不搜）。 */
       tb.searchInput = el('input', 'jf-search');
       tb.searchInput.type = 'search';
       tb.searchInput.placeholder = '搜索…';
-      tb.searchInput.hidden = true;
+      tb.searchInput.hidden = false;
       tb.searchInput.setAttribute('aria-label', '搜索 JSON 内容');
       var searchTimer = 0;
       tb.searchInput.addEventListener('input', function () {
@@ -660,17 +660,7 @@
       toolbar.appendChild(tb.searchInput);
       tb.searchCount = el('span', 'jf-search-count', '');
       toolbar.appendChild(tb.searchCount);
-
-      /* 折叠全部 / 展开全部（树视图无「文本」全文视图，折叠靠层级 / 本钮） */
-      tb.foldAll = tbtn('折叠全部', null, '把可折叠的层级全部收起', function () {
-        if (!state.root) return;
-        var expand = tb.foldAll.dataset.expanded === '1';
-        setAllExpanded(expand);
-        tb.foldAll.textContent = expand ? '折叠全部' : '展开全部';
-        tb.foldAll.title = expand ? '把可折叠的层级全部收起' : '把折叠的层级全部展开';
-        tb.foldAll.dataset.expanded = expand ? '' : '1';
-      }, 'btn-solid');
-      toolbar.appendChild(tb.foldAll);
+      setSearchOpen(true);   // 初始态与 hidden=false 对齐：按钮高亮、无残留旧值
 
       /* 行号：切换后回写宿主设置（onSettingsChange 持久化），与其它入口共用 settings */
       tb.lineno = tbtn('行号', null, '', function () {
@@ -681,29 +671,26 @@
       }, 'btn-solid');
       toolbar.appendChild(tb.lineno);
 
-      /* 折行：长值最多显示两行，行盒固定两行高（仍是定高虚拟化）。
-         与编辑模式共用 settings.wrap，切换即回写持久化。 */
-      tb.wrap = tbtn('折行', null, '长值折成两行显示（再次点击恢复单行）', function () {
-        opts.wrap = !opts.wrap;
-        updateOptions({ wrap: opts.wrap });
-        if (opts.onSettingsChange) opts.onSettingsChange({ wrap: opts.wrap });
-        syncToolbarToggles();
-      }, 'btn-solid');
-      toolbar.appendChild(tb.wrap);
+      /* 「折行」按钮与「展开层级」下拉已按用户要求移除（2026-11-30）：
+         折行机制（opts.wrap + data-wrap 两行定高虚拟化）与层级机制
+         （applyExpandLevel / populateLevelOptions，大 JSON 默认展开 3 层的自适应）
+         原样保留 —— opts.updateOptions 仍可驱动，只是工具条不再放这两个入口。 */
 
-      /* 展开层级下拉（额外）：默认全部展开；选 N 可只展开前 N 层，深层收成摘要。
-         大 JSON 收起深层嵌套后行表骤减，滚动/搜索都更轻。 */
-      tb.levelLabel = el('span', 'jf-level-label', '层级');
-      tb.level = el('select', 'jf-level');
-      tb.level.setAttribute('aria-label', '展开层级');
-      tb.level.title = '展开层级：默认全部展开；选择数字 N 可只展开前 N 层，更深的嵌套收成 {…} / […] 摘要';
-      populateLevelOptions();          // 解析前先放占位（仅「全部展开」）
-      tb.level.addEventListener('change', function () {
-        var v = tb.level.value;
-        applyExpandLevel(v === 'all' ? 'all' : Number(v));
-      });
-      toolbar.appendChild(tb.levelLabel);
-      toolbar.appendChild(tb.level);
+      /* 宿主注入的额外按钮（单面板合并 1.1.17：转义 / 去转义 / 压缩 / 示例 /
+         清空）。结果态下输入面板是隐藏的，这几个动作由调用方经 opts.extraButtons
+         传进来，与树自身控件渲染在同一条工具条上 —— 所有按钮一行排开。
+         内容脚本接管页 / 网页浮层不传 extraButtons，工具条保持原样。 */
+      if (Array.isArray(opts.extraButtons) && opts.extraButtons.length) {
+        toolbar.appendChild(el('span', 'jf-tb-sep'));
+        for (var bi = 0; bi < opts.extraButtons.length; bi++) {
+          var xdef = opts.extraButtons[bi];
+          if (!xdef || !xdef.label) continue;
+          /* 立即函数锁住当次 def，避免循环变量共享导致全部按钮执行最后一项 */
+          toolbar.appendChild(tbtn(xdef.label, null, xdef.title || '', (function (d) {
+            return function () { if (typeof d.onClick === 'function') d.onClick(); };
+          })(xdef), 'btn-solid'));
+        }
+      }
 
       syncToolbarToggles();
 
@@ -1433,15 +1420,9 @@
       updateStats();
     }
 
-    /* ---------------- 折叠控制 ---------------- */
-    function setAllExpanded(expanded) {
-      if (!state.root) return;
-      /* 不能直接 parser.walk 后逐个改：大 JSON 走的是惰性树，walk 会把整棵树
-         物化出来（20MB 约 32 万节点、几百毫秒）。交给解析器的快捷实现：
-         翻转默认态 + 只改已物化出来的容器。 */
-      parser.setAllExpanded(state.root, expanded);
-      render();
-    }
+    /* 「折叠全部 / 展开全部」按钮及 viewer 包装 setAllExpanded 已按用户要求移除
+       （2026-11-30）。json-parser.setAllExpanded 保留（层级机制与回归测试仍用）；
+       树内折叠改由层级机制（applyExpandLevel）与逐个点箭头完成。 */
 
     /**
      * 按层级展开：深度 < level 的容器展开，其余折叠（level==='all' 即全展开）。
